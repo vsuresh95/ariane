@@ -129,6 +129,8 @@ module load_store_unit #(
     logic [riscv::VLEN-1:0]   mmu_vaddr;
     logic [riscv::PLEN-1:0]   mmu_paddr;
     exception_t               mmu_exception;
+    logic                     mmu_is_store;
+    exception_t               ld_mmu_exception, st_mmu_exception;
     logic                     dtlb_hit;
 
     logic                     ld_valid;
@@ -162,6 +164,7 @@ module load_store_unit #(
         .lsu_valid_o            ( translation_valid      ),
         .lsu_paddr_o            ( mmu_paddr              ),
         .lsu_exception_o        ( mmu_exception          ),
+        .lsu_is_store_o         ( mmu_is_store           ),
         .lsu_dtlb_hit_o         ( dtlb_hit               ), // send in the same cycle as the request
         // connecting PTW to D$ IF
         .req_port_i             ( dcache_req_ports_i [0] ),
@@ -171,6 +174,13 @@ module load_store_unit #(
         .icache_areq_o          ( icache_areq_o          ),
         .*
     );
+    // the MMU's exception belongs to the unit that requested the translation
+    always_comb begin
+        ld_mmu_exception = mmu_exception;
+        st_mmu_exception = mmu_exception;
+        ld_mmu_exception.valid = mmu_exception.valid & ~mmu_is_store;
+        st_mmu_exception.valid = mmu_exception.valid & mmu_is_store;
+    end
     logic store_buffer_empty;
     // ------------------
     // Store Unit
@@ -197,7 +207,7 @@ module load_store_unit #(
         .translation_req_o     ( st_translation_req   ),
         .vaddr_o               ( st_vaddr             ),
         .paddr_i               ( mmu_paddr            ),
-        .ex_i                  ( mmu_exception        ),
+        .ex_i                  ( st_mmu_exception     ),
         .dtlb_hit_i            ( dtlb_hit             ),
         // Load Unit
         .page_offset_i         ( page_offset          ),
@@ -228,7 +238,7 @@ module load_store_unit #(
         .translation_req_o     ( ld_translation_req   ),
         .vaddr_o               ( ld_vaddr             ),
         .paddr_i               ( mmu_paddr            ),
-        .ex_i                  ( mmu_exception        ),
+        .ex_i                  ( ld_mmu_exception     ),
         .dtlb_hit_i            ( dtlb_hit             ),
         // to store unit
         .page_offset_o         ( page_offset          ),

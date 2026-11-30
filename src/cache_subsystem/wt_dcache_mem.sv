@@ -37,6 +37,7 @@ module wt_dcache_mem #(
 
   // ports
   input  logic  [NumPorts-1:0][DCACHE_TAG_WIDTH-1:0]        rd_tag_i,           // tag in - comes one cycle later
+  input  logic  [NumPorts-1:0][DCACHE_TAG_WIDTH-1:0]        rd_ftag_i,          // registered tag, used by the write-buffer compare
   input  logic  [NumPorts-1:0][DCACHE_CL_IDX_WIDTH-1:0]     rd_idx_i,
   input  logic  [NumPorts-1:0][DCACHE_OFFSET_WIDTH-1:0]     rd_off_i,
   input  logic  [NumPorts-1:0]                              rd_req_i,           // read the word at offset off_i[:3] in all ways
@@ -46,6 +47,7 @@ module wt_dcache_mem #(
   output logic                [DCACHE_SET_ASSOC-1:0]        rd_vld_bits_o,
   output logic                [DCACHE_SET_ASSOC-1:0]        rd_hit_oh_o,
   output logic                [63:0]                        rd_data_o,
+  output logic                                              rd_fwd_cand_o,      // a write-buffer entry has the word index of the read
 
   // only available on port 0, uses address signals of port 0
   input  logic                                              wr_cl_vld_i,
@@ -56,6 +58,8 @@ module wt_dcache_mem #(
   input  logic                [DCACHE_OFFSET_WIDTH-1:0]     wr_cl_off_i,
   input  logic                [DCACHE_LINE_WIDTH-1:0]       wr_cl_data_i,
   input  logic                [DCACHE_LINE_WIDTH/8-1:0]     wr_cl_data_be_i,
+  input  logic                                              mshr_vld_i,         // a load miss is outstanding, its refill is the only reader of the line data
+  input  logic                [DCACHE_CL_IDX_WIDTH-1:0]     mshr_idx_i,
   input  logic                [DCACHE_SET_ASSOC-1:0]        wr_vld_bits_i,
 
   // separate port for single word write, no tag access
@@ -90,7 +94,7 @@ module wt_dcache_mem #(
 
   logic [$clog2(NumPorts)-1:0]                                  vld_sel_d, vld_sel_q;
 
-  logic [DCACHE_WBUF_DEPTH-1:0]                                 wbuffer_hit_oh;
+  logic [DCACHE_WBUF_DEPTH-1:0]                                 wbuffer_hit_oh, wbuffer_cand_oh;
   logic [7:0]                                                   wbuffer_be;
   logic [63:0]                                                  wbuffer_rdata, rdata;
   logic [63:0]                                                  wbuffer_cmp_addr;
@@ -199,8 +203,8 @@ module wt_dcache_mem #(
   assign cmp_en_d = (|vld_req) & ~vld_we;
 
   // word tag comparison in write buffer
-  assign wbuffer_cmp_addr = (wr_cl_vld_i) ? {wr_cl_tag_i, wr_cl_idx_i, wr_cl_off_i} :
-                                            {rd_tag, bank_idx_q, bank_off_q};
+  assign wbuffer_cmp_addr = (mshr_vld_i) ? {wr_cl_tag_i, mshr_idx_i, wr_cl_off_i} :
+                                            {rd_ftag_i[vld_sel_q], bank_idx_q, bank_off_q};
   // hit generation
   for (genvar i=0;i<DCACHE_SET_ASSOC;i++) begin : gen_tag_cmpsel
     // tag comparison of ways >0
@@ -211,7 +215,10 @@ module wt_dcache_mem #(
 
   for(genvar k=0; k<DCACHE_WBUF_DEPTH; k++) begin : gen_wbuffer_hit
     assign wbuffer_hit_oh[k] = (|wbuffer_data_i[k].valid) & (wbuffer_data_i[k].wtag == (wbuffer_cmp_addr >> 3));
+    assign wbuffer_cand_oh[k] = (|wbuffer_data_i[k].valid) & (wbuffer_data_i[k].wtag[DCACHE_INDEX_WIDTH-4:0] == {bank_idx_q, bank_off_q[DCACHE_OFFSET_WIDTH-1:3]});
   end
+
+  assign rd_fwd_cand_o = |wbuffer_cand_oh;
 
   lzc #(
     .WIDTH ( DCACHE_WBUF_DEPTH )
@@ -238,7 +245,7 @@ module wt_dcache_mem #(
       assign wr_cl_off     = wr_cl_off_i[DCACHE_OFFSET_WIDTH-1:3];
   end
 
-  assign rdata         = (wr_cl_vld_i)  ? wr_cl_data_i[wr_cl_off*64 +: 64] :
+  assign rdata         = (mshr_vld_i)  ? wr_cl_data_i[wr_cl_off*64 +: 64] :
                                           rdata_cl[rd_hit_idx];
 
   // overlay bytes that hit in the write buffer

@@ -86,6 +86,12 @@ module commit_stage #(
     assign commit_tran_id_o = commit_instr_i[0].trans_id;
 
     logic instr_0_is_amo;
+    // CSR reads and writes execute in phase A and retire in phase B, one cycle later
+    logic csr_2p, csr_a, csr_b_q, csr_b_d;
+    exception_t csr_ex_q;
+    logic [63:0] csr_rdata_q;
+    assign csr_2p = commit_instr_i[0].fu == CSR && commit_instr_i[0].op inside {CSR_WRITE, CSR_SET, CSR_CLEAR, CSR_READ};
+    assign csr_a = commit_instr_i[0].valid && !commit_instr_i[0].ex.valid && !halt_i && csr_2p && !csr_b_q;
     assign instr_0_is_amo = is_amo(commit_instr_i[0].op);
     // -------------------
     // Commit Instruction
@@ -153,11 +159,18 @@ module commit_stage #(
             // throw an exception
             if (commit_instr_i[0].fu == CSR) begin
                 // write the CSR file
-                csr_op_o     = commit_instr_i[0].op;
                 csr_wdata_o  = commit_instr_i[0].result;
-                if (!csr_exception_i.valid) begin
+                if (!csr_2p) begin
+                  csr_op_o     = commit_instr_i[0].op;
                   commit_csr_o = 1'b1;
-                  wdata_o[0]   = csr_rdata_i;
+                  commit_ack_o[0] = 1'b1;
+                end else if (!csr_b_q) begin
+                  csr_op_o     = commit_instr_i[0].op;
+                  commit_ack_o[0] = 1'b0;
+                  we_gpr_o[0] = 1'b0;
+                end else if (!csr_ex_q.valid) begin
+                  commit_csr_o = 1'b1;
+                  wdata_o[0]   = csr_rdata_q;
                   commit_ack_o[0] = 1'b1;
                 end else begin
                   commit_ack_o[0] = 1'b0;
@@ -271,8 +284,8 @@ module commit_stage #(
             // ------------------------
             // check for CSR exception
             // ------------------------
-            if (csr_exception_i.valid) begin
-                exception_o      = csr_exception_i;
+            if (csr_b_q && csr_ex_q.valid) begin
+                exception_o      = csr_ex_q;
                 // if no earlier exception happened the commit instruction will still contain
                 // the instruction bits from the ID stage. If a earlier exception happened we don't care
                 // as we will overwrite it anyway in the next IF bl
@@ -291,6 +304,22 @@ module commit_stage #(
         // - If we halted the processor
         if (halt_i) begin
             exception_o.valid = 1'b0;
+        end
+    end
+
+    assign csr_b_d = csr_a | (csr_b_q & ~commit_ack_o[0] & ~exception_o.valid);
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) begin
+            csr_b_q     <= 1'b0;
+            csr_ex_q    <= '0;
+            csr_rdata_q <= '0;
+        end else begin
+            csr_b_q     <= csr_b_d;
+            if (csr_a) begin
+                csr_ex_q    <= csr_exception_i;
+                csr_rdata_q <= csr_rdata_i;
+            end
         end
     end
 endmodule

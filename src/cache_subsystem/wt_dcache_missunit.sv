@@ -65,6 +65,8 @@ module wt_dcache_missunit #(
   output logic [DCACHE_OFFSET_WIDTH-1:0]             wr_cl_off_o,
   output logic [DCACHE_LINE_WIDTH-1:0]               wr_cl_data_o,
   output logic [DCACHE_LINE_WIDTH/8-1:0]             wr_cl_data_be_o,
+  output logic                                       mshr_vld_o,         // a load miss is outstanding
+  output logic [DCACHE_CL_IDX_WIDTH-1:0]             mshr_idx_o,         // index of the outstanding load miss
   output logic [DCACHE_SET_ASSOC-1:0]                wr_vld_bits_o,
   // memory interface
   input  logic                                       mem_rtrn_vld_i,
@@ -193,7 +195,7 @@ module wt_dcache_missunit #(
 
   // read/write collision, stalls the corresponding request
   // write collides with MSHR
-  assign mshr_rdwr_collision = (mshr_q.paddr[riscv::PLEN-1:DCACHE_OFFSET_WIDTH] == miss_paddr_i[NumPorts-1][riscv::PLEN-1:DCACHE_OFFSET_WIDTH]) && mshr_vld_q;
+  assign mshr_rdwr_collision = mshr_vld_q; // any pending load miss stalls the write
 
   // read collides with inflight TX
   always_comb begin : p_tx_coll
@@ -364,6 +366,8 @@ module wt_dcache_missunit #(
 
   assign wr_cl_tag_o     = mshr_q.paddr[DCACHE_TAG_WIDTH+DCACHE_INDEX_WIDTH-1:DCACHE_INDEX_WIDTH];
   assign wr_cl_off_o     = mshr_q.paddr[DCACHE_OFFSET_WIDTH-1:0];
+  assign mshr_vld_o      = mshr_vld_q;
+  assign mshr_idx_o      = mshr_q.paddr[DCACHE_INDEX_WIDTH-1:DCACHE_OFFSET_WIDTH];
   assign wr_cl_data_o    = mem_rtrn_i.data;
   assign wr_cl_data_be_o = (cl_write_en) ? '1 : '0;// we only write complete cachelines into the memory
 

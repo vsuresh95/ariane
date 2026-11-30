@@ -247,19 +247,30 @@ module frontend #(
     assign icache_dreq_o.kill_s2 = icache_dreq_o.kill_s1 | bp_valid;
 
     // Update Control Flow Predictions
-    bht_update_t bht_update;
-    btb_update_t btb_update;
+    bht_update_t bht_update, bht_update_d;
+    btb_update_t btb_update, btb_update_d;
 
-    assign bht_update.valid = resolved_branch_i.valid
+    assign bht_update_d.valid = resolved_branch_i.valid
                                 & (resolved_branch_i.cf_type == ariane_pkg::Branch);
-    assign bht_update.pc    = resolved_branch_i.pc;
-    assign bht_update.taken = resolved_branch_i.is_taken;
+    assign bht_update_d.pc    = resolved_branch_i.pc;
+    assign bht_update_d.taken = resolved_branch_i.is_taken;
     // only update mispredicted branches e.g. no returns from the RAS
-    assign btb_update.valid = resolved_branch_i.valid
+    assign btb_update_d.valid = resolved_branch_i.valid
                                 & resolved_branch_i.is_mispredict
                                 & (resolved_branch_i.cf_type == ariane_pkg::JumpR);
-    assign btb_update.pc    = resolved_branch_i.pc;
-    assign btb_update.target_address = resolved_branch_i.target_address;
+    assign btb_update_d.pc    = resolved_branch_i.pc;
+    assign btb_update_d.target_address = resolved_branch_i.target_address;
+
+    // train the predictors one cycle after resolution
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        bht_update <= '0;
+        btb_update <= '0;
+      end else begin
+        bht_update <= bht_update_d;
+        btb_update <= btb_update_d;
+      end
+    end
 
     // -------------------
     // Next PC

@@ -172,14 +172,14 @@ package ariane_pkg;
     localparam bit XFVEC   = 1'b0; // Is vectorial float extension (Xfvec) enabled
 
     // Transprecision float unit
-    localparam int unsigned LAT_COMP_FP32    = 'd2;
-    localparam int unsigned LAT_COMP_FP64    = 'd3;
+    localparam int unsigned LAT_COMP_FP32    = 'd4;
+    localparam int unsigned LAT_COMP_FP64    = 'd4;
     localparam int unsigned LAT_COMP_FP16    = 'd1;
     localparam int unsigned LAT_COMP_FP16ALT = 'd1;
     localparam int unsigned LAT_COMP_FP8     = 'd1;
-    localparam int unsigned LAT_DIVSQRT      = 'd2;
-    localparam int unsigned LAT_NONCOMP      = 'd1;
-    localparam int unsigned LAT_CONV         = 'd2;
+    localparam int unsigned LAT_DIVSQRT      = 'd3;
+    localparam int unsigned LAT_NONCOMP      = 'd2;
+    localparam int unsigned LAT_CONV         = 'd4;
 
     // --------------------------------------
     // vvvv Don't change these by hand! vvvv

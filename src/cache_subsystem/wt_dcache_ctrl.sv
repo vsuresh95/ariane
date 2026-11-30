@@ -40,8 +40,10 @@ module wt_dcache_ctrl #(
   input  logic                            miss_rtrn_vld_i, // signals that the miss has been served, asserted in the same cycle as when the data returns from memory
   // used to detect readout mux collisions
   input  logic                            wr_cl_vld_i,
+  input  logic                            mshr_vld_i,      // a load miss is outstanding
   // cache memory interface
   output logic [DCACHE_TAG_WIDTH-1:0]     rd_tag_o,        // tag in - comes one cycle later
+  output logic [DCACHE_TAG_WIDTH-1:0]     rd_ftag_o,       // registered tag for the write-buffer compare
   output logic [DCACHE_CL_IDX_WIDTH-1:0]  rd_idx_o,
   output logic [DCACHE_OFFSET_WIDTH-1:0]  rd_off_o,
   output logic                            rd_req_o,        // read the word at offset off_i[:3] in all ways
@@ -49,7 +51,8 @@ module wt_dcache_ctrl #(
   input  logic                            rd_ack_i,
   input  logic [63:0]                     rd_data_i,
   input  logic [DCACHE_SET_ASSOC-1:0]     rd_vld_bits_i,
-  input  logic [DCACHE_SET_ASSOC-1:0]     rd_hit_oh_i
+  input  logic [DCACHE_SET_ASSOC-1:0]     rd_hit_oh_i,
+  input  logic                            rd_fwd_cand_i    // a write-buffer entry has the word index of the read
 );
 
   // controller FSM
@@ -76,6 +79,7 @@ module wt_dcache_ctrl #(
   assign data_size_d   = (req_port_o.data_gnt) ? req_port_i.data_size                                               : data_size_q;
   assign dcs_data_d    = (req_port_o.data_gnt) ? req_port_i.dcs_data                                                : dcs_data_q;
   assign rd_tag_o      = address_tag_d;
+  assign rd_ftag_o     = address_tag_q;
   assign rd_idx_o      = address_idx_d;
   assign rd_off_o      = address_off_d;
 
@@ -133,14 +137,16 @@ module wt_dcache_ctrl #(
         READ, REPLAY_READ: begin
           // speculatively request cache line
           rd_req_o = 1'b1;
+          // the tag is saved on a kill too, and is then never read before the next READ saves it again
+          save_tag = req_port_i.tag_valid & (state_q == READ);
 
           // kill -> go back to IDLE
           if(req_port_i.kill_req) begin
             state_d = IDLE;
             req_port_o.data_rvalid = 1'b1;
           end else if(req_port_i.tag_valid | state_q==REPLAY_READ) begin
-            save_tag = (state_q!=REPLAY_READ);
-            if(wr_cl_vld_i || !rd_ack_q) begin
+            // a write-buffer candidate in READ replays, so that forwarding compares the saved tag in REPLAY_READ, and the data path serves only the refill while a miss is outstanding
+            if(wr_cl_vld_i || !rd_ack_q || mshr_vld_i || (rd_fwd_cand_i && state_q == READ)) begin
               state_d = REPLAY_REQ;
             // we've got a hit
             end else if((|rd_hit_oh_i) && cache_en_i) begin

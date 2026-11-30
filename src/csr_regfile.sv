@@ -91,6 +91,7 @@ module csr_regfile #(
     riscv::priv_lvl_t   trap_to_priv_lvl;
     // register for enabling load store address translation, this is critical, hence the register
     logic        en_ld_st_translation_d, en_ld_st_translation_q;
+    riscv::priv_lvl_t ld_st_priv_lvl_d, ld_st_priv_lvl_q;
     logic  mprv;
     logic  mret;  // return from M-mode exception
     logic  sret;  // return from S-mode exception
@@ -732,7 +733,6 @@ module csr_regfile #(
         else // otherwise we go with the regular settings
             en_ld_st_translation_d = en_translation_o;
 
-        ld_st_priv_lvl_o = (mprv) ? mstatus_q.mpp : priv_lvl_o;
         en_ld_st_translation_o = en_ld_st_translation_q;
         // ------------------------------
         // Return from Environment
@@ -980,6 +980,9 @@ module csr_regfile #(
 
     // determine if mprv needs to be considered if in debug mode
     assign mprv             = (debug_mode_q && !dcsr_q.mprven) ? 1'b0 : mstatus_q.mprv;
+    // registered copy of (mprv ? mpp : priv_lvl_o), computed from the next-state values
+    assign ld_st_priv_lvl_d = (((debug_mode_d && !dcsr_d.mprven) ? 1'b0 : mstatus_d.mprv) ? mstatus_d.mpp : (debug_mode_d ? riscv::PRIV_LVL_M : priv_lvl_d));
+    assign ld_st_priv_lvl_o = ld_st_priv_lvl_q;
     assign debug_mode_o     = debug_mode_q;
     assign single_step_o    = dcsr_q.step;
 
@@ -1029,6 +1032,7 @@ module csr_regfile #(
             instret_q              <= 64'b0;
             // aux registers
             en_ld_st_translation_q <= 1'b0;
+            ld_st_priv_lvl_q       <= riscv::PRIV_LVL_M;
             // wait for interrupt
             wfi_q                  <= 1'b0;
         end else begin
@@ -1069,6 +1073,7 @@ module csr_regfile #(
             instret_q              <= instret_d;
             // aux registers
             en_ld_st_translation_q <= en_ld_st_translation_d;
+            ld_st_priv_lvl_q       <= ld_st_priv_lvl_d;
             // wait for interrupt
             wfi_q                  <= wfi_d;
         end

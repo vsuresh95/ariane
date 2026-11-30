@@ -44,6 +44,7 @@ module mmu #(
         output logic                            lsu_valid_o,      // translation is valid
         output logic [riscv::PLEN-1:0]          lsu_paddr_o,      // translated address
         output exception_t                      lsu_exception_o,  // address translation threw an exception
+        output logic                            lsu_is_store_o,   // lsu_exception_o belongs to a store translation
         // General control signals
         input riscv::priv_lvl_t                 priv_lvl_i,
         input riscv::priv_lvl_t                 ld_st_priv_lvl_i,
@@ -75,6 +76,11 @@ module mmu #(
     logic        itlb_is_2M;
     logic        itlb_is_1G;
     logic        itlb_lu_hit;
+    // ITLB lookup registered and reused while the fetch stays in the same page
+    logic        itlb_q_vld, itlb_q_hit, itlb_q_2M, itlb_q_1G, l0_hit;
+    logic [riscv::VLEN-13:0] itlb_q_vpn;
+    logic [ASID_WIDTH-1:0]   itlb_q_asid;
+    riscv::pte_t itlb_q_content;
 
     logic        dtlb_lu_access;
     riscv::pte_t dtlb_content;
@@ -190,8 +196,8 @@ module mmu #(
         // 2. We got an access error because of insufficient permissions -> throw an access exception
         icache_areq_o.fetch_exception      = '0;
         // Check whether we are allowed to access this memory region from a fetch perspective
-        iaccess_err   = icache_areq_i.fetch_req && (((priv_lvl_i == riscv::PRIV_LVL_U) && ~itlb_content.u)
-                                                 || ((priv_lvl_i == riscv::PRIV_LVL_S) && itlb_content.u));
+        iaccess_err   = icache_areq_i.fetch_req && (((priv_lvl_i == riscv::PRIV_LVL_U) && ~itlb_q_content.u)
+                                                 || ((priv_lvl_i == riscv::PRIV_LVL_S) && itlb_q_content.u));
 
         // MMU enabled: address from TLB, request delayed until hit. Error when TLB
         // hit and no access right or TLB hit and translated address not valid (e.g.
@@ -206,13 +212,13 @@ module mmu #(
             icache_areq_o.fetch_valid = 1'b0;
 
             // 4K page
-            icache_areq_o.fetch_paddr = {itlb_content.ppn, icache_areq_i.fetch_vaddr[11:0]};
+            icache_areq_o.fetch_paddr = {itlb_q_content.ppn, icache_areq_i.fetch_vaddr[11:0]};
             // Mega page
-            if (itlb_is_2M) begin
+            if (itlb_q_2M) begin
                 icache_areq_o.fetch_paddr[20:12] = icache_areq_i.fetch_vaddr[20:12];
             end
             // Giga page
-            if (itlb_is_1G) begin
+            if (itlb_q_1G) begin
                 icache_areq_o.fetch_paddr[29:12] = icache_areq_i.fetch_vaddr[29:12];
             end
 
@@ -220,7 +226,7 @@ module mmu #(
             // ITLB Hit
             // --------
             // if we hit the ITLB output the request signal immediately
-            if (itlb_lu_hit) begin
+            if (l0_hit && itlb_q_hit) begin
                 icache_areq_o.fetch_valid = icache_areq_i.fetch_req;
                 // we got an access error
                 if (iaccess_err) begin
@@ -243,6 +249,28 @@ module mmu #(
         end
     end
 
+    assign l0_hit = itlb_q_vld && (itlb_q_vpn == icache_areq_i.fetch_vaddr[riscv::VLEN-1:12]) && (itlb_q_asid == asid_i);
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (~rst_ni) begin
+            itlb_q_vld     <= 1'b0;
+            itlb_q_hit     <= 1'b0;
+            itlb_q_2M      <= 1'b0;
+            itlb_q_1G      <= 1'b0;
+            itlb_q_vpn     <= '0;
+            itlb_q_asid    <= '0;
+            itlb_q_content <= '0;
+        end else begin
+            itlb_q_vld     <= ~flush_tlb_i & ~update_ptw_itlb.valid;
+            itlb_q_hit     <= itlb_lu_hit;
+            itlb_q_2M      <= itlb_is_2M;
+            itlb_q_1G      <= itlb_is_1G;
+            itlb_q_vpn     <= icache_areq_i.fetch_vaddr[riscv::VLEN-1:12];
+            itlb_q_asid    <= asid_i;
+            itlb_q_content <= itlb_content;
+        end
+    end
+
     // check for execute flag on memory
     assign match_any_execute_region = ariane_pkg::is_inside_execute_regions(ArianeCfg, {{64-riscv::PLEN{1'b0}}, icache_areq_o.fetch_paddr});
 
@@ -260,6 +288,7 @@ module mmu #(
 
     // check if we need to do translation or if we are always ready (e.g.: we are not translating anything)
     assign lsu_dtlb_hit_o = (en_ld_st_translation_i) ? dtlb_lu_hit :  1'b1;
+    assign lsu_is_store_o = lsu_is_store_q;
 
     // The data interface is simpler and only consists of a request/response interface
     always_comb begin : data_interface

@@ -67,6 +67,8 @@ module wt_dcache #(
   logic [DCACHE_OFFSET_WIDTH-1:0] wr_cl_off;
   logic [DCACHE_LINE_WIDTH-1:0]   wr_cl_data;
   logic [DCACHE_LINE_WIDTH/8-1:0] wr_cl_data_be;
+  logic                           mshr_vld;
+  logic [DCACHE_CL_IDX_WIDTH-1:0] mshr_idx;
   logic [DCACHE_SET_ASSOC-1:0]    wr_vld_bits;
   logic [DCACHE_SET_ASSOC-1:0]    wr_req;
   logic                           wr_ack;
@@ -95,12 +97,13 @@ module wt_dcache #(
   logic [NumPorts-1:0]                          rd_tag_only;
   logic [NumPorts-1:0]                          rd_req;
   logic [NumPorts-1:0]                          rd_ack;
-  logic [NumPorts-1:0][DCACHE_TAG_WIDTH-1:0]    rd_tag;
+  logic [NumPorts-1:0][DCACHE_TAG_WIDTH-1:0]    rd_tag, rd_ftag;
   logic [NumPorts-1:0][DCACHE_CL_IDX_WIDTH-1:0] rd_idx;
   logic [NumPorts-1:0][DCACHE_OFFSET_WIDTH-1:0] rd_off;
   logic [63:0]                                  rd_data;
   logic [DCACHE_SET_ASSOC-1:0]                  rd_vld_bits;
   logic [DCACHE_SET_ASSOC-1:0]                  rd_hit_oh;
+  logic                                         rd_fwd_cand;
 
   // miss unit <-> wbuffer
   logic [DCACHE_MAX_TX-1:0][riscv::PLEN-1:0]    tx_paddr;
@@ -163,6 +166,8 @@ module wt_dcache #(
     .wr_cl_off_o        ( wr_cl_off          ),
     .wr_cl_data_o       ( wr_cl_data         ),
     .wr_cl_data_be_o    ( wr_cl_data_be      ),
+    .mshr_vld_o         ( mshr_vld           ),
+    .mshr_idx_o         ( mshr_idx           ),
     .wr_vld_bits_o      ( wr_vld_bits        ),
     // memory interface
     .mem_rtrn_vld_i     ( mem_rtrn_vld_i     ),
@@ -206,6 +211,7 @@ module wt_dcache #(
       .miss_rtrn_vld_i ( miss_rtrn_vld [k] ),
       // used to detect readout mux collisions
       .wr_cl_vld_i     ( wr_cl_vld         ),
+      .mshr_vld_i      ( mshr_vld          ),
       // cache mem interface
       .rd_tag_o        ( rd_tag        [k] ),
       .rd_idx_o        ( rd_idx        [k] ),
@@ -215,9 +221,14 @@ module wt_dcache #(
       .rd_ack_i        ( rd_ack        [k] ),
       .rd_data_i       ( rd_data           ),
       .rd_vld_bits_i   ( rd_vld_bits       ),
-      .rd_hit_oh_i     ( rd_hit_oh         )
+      .rd_hit_oh_i     ( rd_hit_oh         ),
+      .rd_ftag_o       ( rd_ftag       [k] ),
+      .rd_fwd_cand_i   ( rd_fwd_cand       )
     );
   end
+
+  // the write buffer and the invalidation unit already present registered tags
+  assign rd_ftag[NumPorts-1:2] = rd_tag[NumPorts-1:2];
 ///////////////////////////////////////////////////////
 // store unit controller
 ///////////////////////////////////////////////////////
@@ -341,6 +352,7 @@ module wt_dcache #(
     // read ports
     .rd_prio_i         ( rd_prio            ),
     .rd_tag_i          ( rd_tag             ),
+    .rd_ftag_i         ( rd_ftag            ),
     .rd_idx_i          ( rd_idx             ),
     .rd_off_i          ( rd_off             ),
     .rd_req_i          ( rd_req             ),
@@ -349,6 +361,7 @@ module wt_dcache #(
     .rd_vld_bits_o     ( rd_vld_bits        ),
     .rd_hit_oh_o       ( rd_hit_oh          ),
     .rd_data_o         ( rd_data            ),
+    .rd_fwd_cand_o     ( rd_fwd_cand        ),
     // cacheline write port
     .wr_cl_vld_i       ( wr_cl_vld          ),
     .wr_cl_nc_i        ( wr_cl_nc           ),
@@ -358,6 +371,8 @@ module wt_dcache #(
     .wr_cl_off_i       ( wr_cl_off          ),
     .wr_cl_data_i      ( wr_cl_data         ),
     .wr_cl_data_be_i   ( wr_cl_data_be      ),
+    .mshr_vld_i        ( mshr_vld           ),
+    .mshr_idx_i        ( mshr_idx           ),
     .wr_vld_bits_i     ( wr_vld_bits        ),
     // single word write port
     .wr_req_i          ( wr_req             ),

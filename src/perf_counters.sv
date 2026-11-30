@@ -46,9 +46,11 @@ module perf_counters (
 
   logic [riscv::CSR_MIF_EMPTY : riscv::CSR_ML1_ICACHE_MISS][63:0] perf_counter_d, perf_counter_q;
 
-  always_comb begin : perf_counters
-    perf_counter_d = perf_counter_q;
-    data_o = 'b0;
+  logic [riscv::CSR_MIF_EMPTY : riscv::CSR_ML1_ICACHE_MISS] inc_d, inc_q;
+
+  // event decode, one cycle ahead of the counters
+  always_comb begin : perf_events
+    inc_d = '0;
 
     // don't increment counters in debug mode
     if (!debug_mode_i) begin
@@ -56,61 +58,69 @@ module perf_counters (
       // Update Performance Counters
       // ------------------------------
       if (l1_icache_miss_i)
-        perf_counter_d[riscv::CSR_ML1_ICACHE_MISS] = perf_counter_q[riscv::CSR_ML1_ICACHE_MISS] + 1'b1;
+        inc_d[riscv::CSR_ML1_ICACHE_MISS] = 1'b1;
 
       if (l1_dcache_miss_i)
-        perf_counter_d[riscv::CSR_ML1_DCACHE_MISS] = perf_counter_q[riscv::CSR_ML1_DCACHE_MISS] + 1'b1;
+        inc_d[riscv::CSR_ML1_DCACHE_MISS] = 1'b1;
 
       if (itlb_miss_i)
-        perf_counter_d[riscv::CSR_MITLB_MISS] = perf_counter_q[riscv::CSR_MITLB_MISS] + 1'b1;
+        inc_d[riscv::CSR_MITLB_MISS] = 1'b1;
 
       if (dtlb_miss_i)
-        perf_counter_d[riscv::CSR_MDTLB_MISS] = perf_counter_q[riscv::CSR_MDTLB_MISS] + 1'b1;
+        inc_d[riscv::CSR_MDTLB_MISS] = 1'b1;
 
       // instruction related perf counters
       for (int unsigned i = 0; i < NR_COMMIT_PORTS-1; i++) begin
         if (commit_ack_i[i]) begin
           if (commit_instr_i[i].fu == LOAD)
-            perf_counter_d[riscv::CSR_MLOAD] = perf_counter_q[riscv::CSR_MLOAD] + 1'b1;
+            inc_d[riscv::CSR_MLOAD] = 1'b1;
 
           if (commit_instr_i[i].fu == STORE)
-            perf_counter_d[riscv::CSR_MSTORE] = perf_counter_q[riscv::CSR_MSTORE] + 1'b1;
+            inc_d[riscv::CSR_MSTORE] = 1'b1;
 
           if (commit_instr_i[i].fu == CTRL_FLOW)
-            perf_counter_d[riscv::CSR_MBRANCH_JUMP] = perf_counter_q[riscv::CSR_MBRANCH_JUMP] + 1'b1;
+            inc_d[riscv::CSR_MBRANCH_JUMP] = 1'b1;
 
           // The standard software calling convention uses register x1 to hold the return address on a call
           // the unconditional jump is decoded as ADD op
           if (commit_instr_i[i].fu == CTRL_FLOW && commit_instr_i[i].op == '0
                                                 && (commit_instr_i[i].rd == 'd1 || commit_instr_i[i].rd == 'd1))
-            perf_counter_d[riscv::CSR_MCALL] = perf_counter_q[riscv::CSR_MCALL] + 1'b1;
+            inc_d[riscv::CSR_MCALL] = 1'b1;
 
           // Return from call
           if (commit_instr_i[i].op == JALR && (commit_instr_i[i].rd == 'd1 || commit_instr_i[i].rd == 'd1))
-            perf_counter_d[riscv::CSR_MRET] = perf_counter_q[riscv::CSR_MRET] + 1'b1;
+            inc_d[riscv::CSR_MRET] = 1'b1;
         end
       end
 
       if (ex_i.valid)
-        perf_counter_d[riscv::CSR_MEXCEPTION] = perf_counter_q[riscv::CSR_MEXCEPTION] + 1'b1;
+        inc_d[riscv::CSR_MEXCEPTION] = 1'b1;
 
       if (eret_i)
-        perf_counter_d[riscv::CSR_MEXCEPTION_RET] = perf_counter_q[riscv::CSR_MEXCEPTION_RET] + 1'b1;
+        inc_d[riscv::CSR_MEXCEPTION_RET] = 1'b1;
 
       if (resolved_branch_i.valid && resolved_branch_i.is_mispredict)
-        perf_counter_d[riscv::CSR_MMIS_PREDICT] = perf_counter_q[riscv::CSR_MMIS_PREDICT] + 1'b1;
+        inc_d[riscv::CSR_MMIS_PREDICT] = 1'b1;
 
       if (sb_full_i) begin
-        perf_counter_d[riscv::CSR_MSB_FULL] = perf_counter_q[riscv::CSR_MSB_FULL] + 1'b1;
+        inc_d[riscv::CSR_MSB_FULL] = 1'b1;
       end
 
       if (if_empty_i) begin
-        perf_counter_d[riscv::CSR_MIF_EMPTY] = perf_counter_q[riscv::CSR_MIF_EMPTY] + 1'b1;
+        inc_d[riscv::CSR_MIF_EMPTY] = 1'b1;
       end
     end
+    if (we_i) inc_d[{RegOffset,addr_i}] = 1'b0;
 
     // write after read
-    data_o = perf_counter_q[{RegOffset,addr_i}];
+  end
+
+  always_comb begin : perf_counters
+    perf_counter_d = perf_counter_q;
+    data_o = 'b0;
+    for (int unsigned i = riscv::CSR_ML1_ICACHE_MISS; i <= riscv::CSR_MIF_EMPTY; i++)
+      if (inc_q[i]) perf_counter_d[i] = perf_counter_q[i] + 1'b1;
+    data_o = perf_counter_q[{RegOffset,addr_i}] + inc_q[{RegOffset,addr_i}];
     if (we_i) begin
       perf_counter_d[{RegOffset,addr_i}] = data_i;
     end
@@ -122,8 +132,10 @@ module perf_counters (
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       perf_counter_q <= '0;
+      inc_q <= '0;
     end else begin
       perf_counter_q <= perf_counter_d;
+      inc_q <= inc_d;
     end
   end
 

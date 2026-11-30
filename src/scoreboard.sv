@@ -110,7 +110,7 @@ module scoreboard #(
     issue_en       = 1'b0;
 
     // if we got a acknowledge from the issue stage, put this scoreboard entry in the queue
-    if (decoded_instr_valid_i && decoded_instr_ack_o && !flush_unissued_instr_i) begin
+    if (decoded_instr_valid_i && decoded_instr_ack_o && !resolved_branch_i.is_mispredict) begin
       // the decoded instruction we put in there is valid (1st bit)
       // increase the issue counter and advance issue pointer
       issue_en = 1'b1;

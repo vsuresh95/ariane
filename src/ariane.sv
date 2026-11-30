@@ -206,7 +206,7 @@ module ariane #(
   // CTRL <-> *
   // --------------
   logic                     set_pc_ctrl_pcgen;
-  logic                     flush_csr_ctrl;
+  logic                     flush_csr_ctrl, flush_csr_a;
   logic                     flush_unissued_instr_ctrl_id;
   logic                     flush_ctrl_if;
   logic                     flush_ctrl_id;
@@ -491,7 +491,7 @@ module ariane #(
     .DmBaseAddress          ( ArianeCfg.DmBaseAddress       ),
     .NrCommitPorts          ( NR_COMMIT_PORTS               )
   ) csr_regfile_i (
-    .flush_o                ( flush_csr_ctrl                ),
+    .flush_o                ( flush_csr_a                   ),
     .halt_csr_o             ( halt_csr_ctrl                 ),
     .commit_instr_i         ( commit_instr_id_commit        ),
     .commit_ack_i           ( commit_ack                    ),
@@ -539,6 +539,12 @@ module ariane #(
     .time_irq_i,
     .*
   );
+  // a CSR write's flush follows its retirement in phase B
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) flush_csr_ctrl <= 1'b0;
+    else flush_csr_ctrl <= flush_csr_a;
+  end
+
   // ------------------------
   // Performance Counters
   // ------------------------

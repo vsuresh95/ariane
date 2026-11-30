@@ -59,7 +59,7 @@ module wt_dcache_inval #(
                                                       ariane_pkg::DCACHE_INDEX_WIDTH-1 :
                                                       ariane_pkg::DCACHE_INDEX_WIDTH]    :
                                       cmp_tag_q;
-  assign rd_tag_o      = cmp_tag_d;
+  assign rd_tag_o      = cmp_tag_q; // the tag compare uses it only in INV_REQ, when cmp_tag_d == cmp_tag_q
   assign rd_idx_o      = mem_inv_paddr_i[ariane_pkg::DCACHE_INDEX_WIDTH-1:DCACHE_OFFSET_WIDTH];
   assign rd_off_o      = '0;
   assign rd_tag_only_o = 1'b1;
@@ -79,7 +79,7 @@ module wt_dcache_inval #(
      integer i;
      inv_req_o.way = '0;
      for (i = 0; i < DCACHE_SET_ASSOC; i = i + 1) begin
-         if (inv_way_d[i] == 1'b1) begin
+         if (inv_way_q[i] == 1'b1) begin
             inv_req_o.way = i;
          end
      end
@@ -120,8 +120,8 @@ module wt_dcache_inval #(
        // if the lookup returns a hit
        INV_REQ : begin
           save_way = 1'b1;
-          inv_req  = hit;
-          if (hit & ~inv_ack_i)
+          // request the invalidation from WAIT_INV, with the way registered
+          if (hit)
             state_d = WAIT_INV;
           else
             state_d = IDLE;
